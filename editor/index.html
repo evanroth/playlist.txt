@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>playlist.txt editor</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="editor.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body data-mode="edit">
+
+  <div id="welcome" class="hidden">
+    <div class="welcome-inner">
+      <h1 class="welcome-title">playlist.txt</h1>
+      <p class="welcome-lede">Write something and set it to music. As the reader scrolls, each passage fades in its song.</p>
+      <div class="welcome-actions">
+        <button data-action="new" class="primary">new playlist</button>
+        <button data-action="open-folder">open folder</button>
+        <button data-action="open-zip">open .zip</button>
+      </div>
+      <p class="welcome-note">Your songs stay on your computer. Nothing is uploaded.</p>
+    </div>
+  </div>
+
+  <header id="projectbar">
+    <span class="brand">playlist.txt</span>
+    <span id="project-title"></span>
+    <span id="save-status"></span>
+    <nav class="bar-actions">
+      <button data-action="new">new</button>
+      <button data-action="open-folder">open folder</button>
+      <button data-action="open-zip">open .zip</button>
+      <span class="toolbar-sep"></span>
+      <button data-action="save" id="btn-save">save</button>
+      <button data-action="save-zip" title="the editable project, to keep working on it later">save as .zip</button>
+      <span class="toolbar-sep"></span>
+      <div class="export-wrap">
+        <button id="btn-export" aria-haspopup="true" aria-expanded="false">export ▾</button>
+        <div id="export-menu" class="export-menu" hidden>
+          <p class="export-heading">export for sharing</p>
+          <p class="export-sub">just the playlist, for listeners: no editing tools</p>
+          <button data-action="export-single">
+            <span class="export-label">single file (.html)</span>
+            <span class="export-desc">everything in one file: double-click to open, send by Drive, Dropbox, AirDrop. <span class="export-size" data-kind="single"></span></span>
+          </button>
+          <button data-action="export-web">
+            <span class="export-label">web folder (.zip)</span>
+            <span class="export-desc">index.html + songs, ready to upload to a website or open locally. <span class="export-size" data-kind="web"></span></span>
+          </button>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <div id="marquee">
+    <div id="marquee-inner"><span id="now-playing"></span></div>
+  </div>
+
+  <main id="layout">
+    <aside id="sidebar">
+      <h2 class="sidebar-heading">playlist</h2>
+      <ol id="playlist"></ol>
+      <button id="btn-add-songs" class="sidebar-button">+ add songs</button>
+      <p id="sidebar-hint" class="sidebar-hint">drop audio files here to add them.<br>drag a song onto highlighted text to bind it.</p>
+
+      <div id="transport">
+        <button id="btn-prev"      title="previous">⏮</button>
+        <button id="btn-playpause" title="play / pause">▶</button>
+        <button id="btn-stop"      title="stop">■</button>
+        <button id="btn-next"      title="next">⏭</button>
+      </div>
+    </aside>
+
+    <section id="text-pane">
+      <article id="text" class="prose"></article>
+      <textarea id="source-editor" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
+    </section>
+  </main>
+
+  <div id="editor-toolbar">
+    <button id="btn-bold" class="fmt fmt-bold" title="bold (⌘B)">B</button>
+    <button id="btn-italic" class="fmt fmt-italic" title="italic (⌘I)">I</button>
+    <span class="toolbar-sep"></span>
+    <button id="btn-keyword" title="select a word inside a tracked region, then click">add keyword</button>
+    <button id="btn-unlink" title="select inside a tracked or keyword region">unlink</button>
+    <button id="btn-image" title="insert an image at the cursor">image</button>
+    <span class="toolbar-sep"></span>
+    <button id="btn-source" title="toggle raw markdown source">source</button>
+  </div>
+
+  <aside id="settings-panel">
+    <h2 class="settings-heading">settings</h2>
+
+    <div class="setting-group">
+      <label class="setting-label" for="meta-title">title</label>
+      <input type="text" id="meta-title" class="setting-text" autocomplete="off">
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="meta-author">author</label>
+      <input type="text" id="meta-author" class="setting-text" autocomplete="off">
+    </div>
+
+    <p class="setting-section-label">colors</p>
+
+    <div class="setting-group">
+      <div class="color-row">
+        <label class="color-field"><input type="color" id="color-bg"><span>background</span></label>
+        <label class="color-field"><input type="color" id="color-text"><span>text</span></label>
+        <button id="btn-reset-colors" class="link-button" title="back to the default cream and ink">reset</button>
+      </div>
+      <p id="contrast-warning" class="setting-desc setting-warn" hidden>low contrast: the text may be hard to read.</p>
+    </div>
+
+    <p class="setting-section-label">playback</p>
+
+    <div class="setting-group">
+      <label class="setting-label" for="fade-buffer">fade overlap</label>
+      <div class="setting-slider-row">
+        <span class="setting-tick">tight</span>
+        <input type="range" id="fade-buffer" min="0" max="100" step="1" value="50">
+        <span class="setting-tick">wide</span>
+      </div>
+      <p class="setting-desc">how far the audio fades in before and out after each text block. wider means more simultaneous overlap between adjacent tracks.</p>
+    </div>
+
+    <p class="setting-section-label">typography</p>
+
+    <div class="setting-group">
+      <label class="setting-label" for="font-family">font</label>
+      <select id="font-family" class="setting-select"></select>
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="font-body">body text</label>
+      <div class="setting-slider-row">
+        <input type="range" id="font-body" min="12" max="32" step="1" value="19">
+        <input type="number" id="font-body-num" class="setting-number" min="12" max="32" step="1" aria-label="body text size in pixels"><span class="setting-unit">px</span>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="font-h1">title (#)</label>
+      <div class="setting-slider-row">
+        <input type="range" id="font-h1" min="20" max="72" step="1" value="32">
+        <input type="number" id="font-h1-num" class="setting-number" min="20" max="72" step="1" aria-label="title size in pixels"><span class="setting-unit">px</span>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label class="setting-label" for="font-h2">subtitle (##)</label>
+      <div class="setting-slider-row">
+        <input type="range" id="font-h2" min="14" max="48" step="1" value="24">
+        <input type="number" id="font-h2-num" class="setting-number" min="14" max="48" step="1" aria-label="subtitle size in pixels"><span class="setting-unit">px</span>
+      </div>
+    </div>
+
+    <button id="btn-save-defaults">save as defaults</button>
+  </aside>
+
+  <div id="mode-toggle">
+    <button id="btn-edit" class="active">edit</button>
+    <button id="btn-view">preview</button>
+  </div>
+
+  <svg id="overlay-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+
+  <input type="file" id="input-folder" webkitdirectory hidden>
+  <input type="file" id="input-zip" accept=".zip,application/zip" hidden>
+  <input type="file" id="input-songs" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac" multiple hidden>
+  <input type="file" id="input-image" accept="image/*" hidden>
+
+  <script src="fonts.js"></script>
+  <script src="project.js"></script>
+  <script src="reader.js"></script>
+  <script src="export.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

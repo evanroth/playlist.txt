@@ -1,0 +1,385 @@
+/* ==========================================================================
+   playlist.txt editor — additions on top of style.css (shared with the reader)
+   ========================================================================== */
+
+:root { --bar-h: 40px; --alert: #a5524f; }
+body { --top: var(--bar-h); }
+body[data-mode="view"] { --top: calc(var(--bar-h) + 30px); }
+
+/* ==========================================================================
+   Project bar
+   ========================================================================== */
+
+#projectbar {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 12px 0 28px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+  z-index: 25;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.brand { color: var(--ink); font-weight: 600; flex: none; }
+#project-title {
+  font-family: var(--serif);
+  font-size: 15px;
+  font-style: italic;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+#save-status {
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+#save-status.dirty::before { content: '● '; color: var(--alert); }
+#save-status.error { color: var(--alert); }
+
+.bar-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.bar-actions button,
+.welcome-actions button {
+  background: transparent;
+  border: none;
+  padding: 6px 10px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  border-radius: 2px;
+}
+.bar-actions button:hover { background: rgba(0,0,0,0.04); color: var(--ink); }
+.bar-actions button:disabled { opacity: 0.4; cursor: default; background: none; }
+#btn-save { color: var(--ink); }
+
+/* ==========================================================================
+   Layout offsets (bar on top; marquee under it only in preview)
+   ========================================================================== */
+
+#marquee { top: var(--bar-h); }
+body[data-mode="edit"] #marquee { display: none; }
+main#layout { padding-top: var(--top); }
+aside#sidebar, #settings-panel { top: var(--top); }
+
+body[data-mode="view"] #editor-toolbar,
+body[data-mode="view"] #settings-panel,
+body[data-mode="view"] #sidebar-hint,
+body[data-mode="view"] #btn-add-songs,
+body[data-mode="view"] .song-remove { display: none; }
+
+/* ==========================================================================
+   Playlist editing
+   ========================================================================== */
+
+.sidebar-button {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 8px 0;
+  background: transparent;
+  border: 1px dashed var(--rule);
+  border-radius: 3px;
+  font-family: var(--sans);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.sidebar-button:hover { color: var(--ink); border-color: var(--ink-soft); }
+#sidebar-hint { margin-top: 24px; }
+
+body[data-mode="edit"] aside#sidebar.file-over {
+  outline: 2px dashed var(--ink-faint);
+  outline-offset: -8px;
+  background: var(--paper);
+}
+
+.song-remove {
+  position: absolute;
+  top: 8px; right: 0;
+  z-index: 2;
+  background: none;
+  border: none;
+  color: var(--ink-faint);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  opacity: 0;
+}
+.playlist-item:hover .song-remove { opacity: 1; }
+.song-remove:hover { color: var(--alert); }
+body[data-mode="edit"] .playlist-item { padding-right: 18px; }
+
+body[data-mode="edit"] .song-title,
+body[data-mode="edit"] .song-artist { cursor: text; }
+.song-title[contenteditable="true"],
+.song-artist[contenteditable="true"] {
+  outline: 1px solid var(--rule);
+  background: var(--paper);
+  padding: 0 3px;
+  cursor: text;
+  user-select: text;
+}
+
+.playlist-item.missing .song-title { text-decoration: line-through; color: var(--ink-faint); }
+.playlist-item.missing .song-artist::after { content: ' · file missing'; color: var(--alert); font-style: normal; }
+
+/* ==========================================================================
+   Settings: text fields
+   ========================================================================== */
+
+.setting-text {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font-family: var(--serif);
+  font-size: 15px;
+  color: var(--ink);
+  outline: none;
+}
+.setting-text:focus { border-color: var(--ink-soft); }
+#settings-panel .setting-group:has(.setting-text) { margin-bottom: 20px; }
+#settings-panel .setting-group:has(.setting-text) .setting-label { margin-bottom: 8px; }
+
+#text img.missing { min-height: 60px; border-style: dashed; }
+
+/* ==========================================================================
+   Welcome
+   ========================================================================== */
+
+#welcome {
+  position: fixed; inset: 0;
+  background: var(--bg);
+  z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+}
+.welcome-inner { text-align: center; max-width: 480px; padding: 20px; }
+.welcome-title { font-family: var(--serif); font-size: 40px; font-weight: 700; margin: 0 0 12px; letter-spacing: -0.01em; }
+.welcome-lede { font-style: italic; color: var(--ink-soft); margin: 0 0 36px; font-size: 17px; line-height: 1.6; }
+.welcome-actions {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+  font-family: var(--sans); font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase;
+}
+.welcome-actions button { border: 1px solid var(--rule); padding: 12px 22px; }
+.welcome-actions button:hover { border-color: var(--ink); color: var(--ink); }
+.welcome-actions button.primary { border-color: var(--ink); color: var(--ink); }
+.welcome-actions button.primary:hover { background: var(--ink); color: var(--paper); }
+.welcome-note {
+  margin-top: 32px;
+  font-family: var(--sans); font-size: 11px; letter-spacing: 0.06em;
+  color: var(--ink-faint);
+}
+
+/* ==========================================================================
+   Small screens
+   ========================================================================== */
+
+@media (max-width: 820px) {
+  #projectbar { padding: 0 8px 0 16px; gap: 10px; }
+  .brand, #save-status { display: none; }
+  .bar-actions { overflow-x: auto; margin-left: auto; }
+  body[data-mode="edit"] main#layout { margin-right: 0; }
+  #settings-panel { display: none; }
+}
+
+/* ==========================================================================
+   Typography controls + bold / italic buttons
+   ========================================================================== */
+
+.setting-select {
+  width: 100%;
+  padding: 6px 8px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font-family: var(--sans);
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+.setting-select:focus { border-color: var(--ink-soft); }
+
+.setting-number {
+  width: 46px;
+  flex: none;
+  padding: 3px 4px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  text-align: right;
+  outline: none;
+  -moz-appearance: textfield;
+}
+.setting-number::-webkit-inner-spin-button { opacity: 1; height: 18px; }
+.setting-number:focus { border-color: var(--ink-soft); }
+.setting-unit { font-family: var(--mono); font-size: 10px; color: var(--ink-faint); margin-left: -4px; }
+
+#editor-toolbar .fmt {
+  font-family: var(--serif);
+  font-size: 15px;
+  letter-spacing: 0;
+  text-transform: none;
+  min-width: 30px;
+  padding: 3px 8px;
+}
+#editor-toolbar .fmt-bold { font-weight: 700; }
+#editor-toolbar .fmt-italic { font-style: italic; }
+#editor-toolbar .fmt.active { background: var(--ink); color: var(--paper); }
+
+/* The mixtape's chosen font (set as --text-font on #text) */
+#text, #text h1, #text h2, #text h3 { font-family: var(--text-font, var(--serif)); }
+
+/* Bound passages: a stronger tint than the reader's original 12% plus a
+   colored underline, so even pale colors stay visible on the paper */
+[data-track].tracked {
+  background: color-mix(in srgb, var(--track-color) 22%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--track-color) 85%, transparent);
+}
+body[data-mode="edit"] [data-track].tracked {
+  background: color-mix(in srgb, var(--track-color) 38%, transparent);
+}
+
+/* Linked keywords: the passage's color at full strength, slightly darkened,
+   so a keyword reads as a darker version of the passage around it */
+[data-keyword]:not([data-keyword=""]).keyword,
+body[data-mode="edit"] [data-keyword]:not([data-keyword=""]).keyword {
+  background: color-mix(in oklab, var(--track-color) 65%, black);
+  color: var(--paper); /* light text keeps contrast on the darkened color */
+}
+
+/* ==========================================================================
+   Page colors: one background everywhere, no box around the text.
+   --bg and --ink are set from the playlist's settings; every softer shade is
+   derived from them so the UI works on light and dark choices alike.
+   ========================================================================== */
+
+:root {
+  --ink-soft:  color-mix(in srgb, var(--ink) 62%, var(--bg));
+  --ink-faint: color-mix(in srgb, var(--ink) 42%, var(--bg));
+  --rule:      color-mix(in srgb, var(--ink) 16%, var(--bg));
+  --paper:     color-mix(in srgb, var(--ink) 4%, var(--bg));   /* input fields */
+  --hover:     color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+#text,
+#source-editor {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.playlist-item:hover,
+#transport button:hover,
+#editor-toolbar button:hover,
+.bar-actions button:hover { background: var(--hover); }
+body[data-mode="edit"] [data-keyword=""].keyword { background: var(--hover); }
+
+/* Keyword text sits on a darkened color, so it is always light */
+[data-keyword]:not([data-keyword=""]).keyword,
+body[data-mode="edit"] [data-keyword]:not([data-keyword=""]).keyword { color: #fffaf0; }
+
+.color-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.color-field {
+  display: flex; align-items: center; gap: 6px;
+  font-family: var(--sans); font-size: 11px; letter-spacing: 0.06em;
+  color: var(--ink-soft); cursor: pointer;
+}
+.color-field input[type="color"] {
+  width: 26px; height: 26px; padding: 0;
+  border: 1px solid var(--rule); border-radius: 50%;
+  background: none; cursor: pointer; overflow: hidden;
+}
+.color-field input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.color-field input[type="color"]::-webkit-color-swatch { border: none; border-radius: 50%; }
+.color-field input[type="color"]::-moz-color-swatch { border: none; border-radius: 50%; }
+.link-button {
+  background: none; border: none; padding: 2px 0;
+  font-family: var(--sans); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--ink-faint); cursor: pointer;
+}
+.link-button:hover { color: var(--ink); }
+.setting-warn { color: var(--alert); font-style: normal; }
+
+/* On a dark page "darker" would sink into the passage; use the full color with dark text */
+body[data-tone="dark"] [data-keyword]:not([data-keyword=""]).keyword {
+  background: var(--track-color);
+  color: #16171b;
+}
+
+/* Dragging a passage edge */
+body[data-mode="edit"] .handle { cursor: ew-resize; touch-action: none; }
+body.dragging-edge, body.dragging-edge * { cursor: ew-resize !important; user-select: none !important; }
+#drag-caret {
+  position: fixed;
+  width: 3px;
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 40;
+}
+
+/* Hovering a handle outlines every paragraph of its passage */
+[data-track].tracked.passage-hover {
+  outline: 1.5px solid color-mix(in srgb, var(--track-color) 80%, transparent);
+  outline-offset: 1px;
+}
+
+/* ==========================================================================
+   Export menu
+   ========================================================================== */
+
+.export-wrap { position: relative; }
+.export-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 320px;
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 14%, transparent);
+  z-index: 50;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.export-heading { margin: 0 0 2px; font-size: 10px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--ink-faint); }
+.export-sub { margin: 0 0 10px; font-size: 12px; color: var(--ink-soft); font-family: var(--serif); font-style: italic; }
+.bar-actions .export-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  border-radius: 3px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.export-label { display: block; font-size: 13px; color: var(--ink); font-weight: 600; }
+.export-desc { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--ink-soft); }
+.export-size { color: var(--ink-faint); white-space: nowrap; }
+#btn-export { color: var(--ink); }

@@ -1,0 +1,8 @@
+# Only the tool is tracked. Everything else in this folder (songs, images,
+# writing, saved projects, the original site) stays local.
+/*
+!/.gitignore
+!/README.md
+!/editor/
+
+.DS_Store
