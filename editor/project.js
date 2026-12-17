@@ -48,6 +48,7 @@ const Project = (() => {
       author: m.author || '',
       fadeBuffer: num(m.fadeBuffer, def.fadeBuffer),
       fontBody: num(m.fontBody, def.fontBody),
+      lineHeight: num(m.lineHeight, def.lineHeight),
       fontH1: num(m.fontH1, def.fontH1),
       fontH2: num(m.fontH2, def.fontH2),
       fontFamily: typeof m.fontFamily === 'string' ? m.fontFamily : def.fontFamily,

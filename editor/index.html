@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>playlist.txt editor</title>
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="editor.css">
+  <link rel="stylesheet" href="style.css?v=20261217c">
+  <link rel="stylesheet" href="editor.css?v=20261217c">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -55,10 +55,6 @@
     </nav>
   </header>
 
-  <div id="marquee">
-    <div id="marquee-inner"><span id="now-playing"></span></div>
-  </div>
-
   <main id="layout">
     <aside id="sidebar">
       <h2 class="sidebar-heading">playlist</h2>
@@ -66,12 +62,6 @@
       <button id="btn-add-songs" class="sidebar-button">+ add songs</button>
       <p id="sidebar-hint" class="sidebar-hint">drop audio files here to add them.<br>drag a song onto highlighted text to bind it.</p>
 
-      <div id="transport">
-        <button id="btn-prev"      title="previous">⏮</button>
-        <button id="btn-playpause" title="play / pause">▶</button>
-        <button id="btn-stop"      title="stop">■</button>
-        <button id="btn-next"      title="next">⏭</button>
-      </div>
     </aside>
 
     <section id="text-pane">
@@ -143,6 +133,14 @@
     </div>
 
     <div class="setting-group">
+      <label class="setting-label" for="line-height">line spacing</label>
+      <div class="setting-slider-row">
+        <input type="range" id="line-height" min="1.2" max="2.4" step="0.05" value="1.75">
+        <input type="number" id="line-height-num" class="setting-number" min="1.2" max="2.4" step="0.05" aria-label="line spacing"><span class="setting-unit">×</span>
+      </div>
+    </div>
+
+    <div class="setting-group">
       <label class="setting-label" for="font-h1">title (#)</label>
       <div class="setting-slider-row">
         <input type="range" id="font-h1" min="20" max="72" step="1" value="32">
@@ -168,15 +166,18 @@
 
   <svg id="overlay-svg" xmlns="http://www.w3.org/2000/svg"></svg>
 
+  <!-- preview: the exported reader page, built from the project (see openPreview) -->
+  <iframe id="preview" title="preview" allow="autoplay"></iframe>
+
   <input type="file" id="input-folder" webkitdirectory hidden>
   <input type="file" id="input-zip" accept=".zip,application/zip" hidden>
   <input type="file" id="input-songs" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac" multiple hidden>
   <input type="file" id="input-image" accept="image/*" hidden>
 
-  <script src="fonts.js"></script>
-  <script src="project.js"></script>
-  <script src="reader.js"></script>
-  <script src="export.js"></script>
-  <script src="app.js"></script>
+  <script src="fonts.js?v=20261217c"></script>
+  <script src="project.js?v=20261217c"></script>
+  <script src="reader.js?v=20261217c"></script>
+  <script src="export.js?v=20261217c"></script>
+  <script src="app.js?v=20261217c"></script>
 </body>
 </html>

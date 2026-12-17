@@ -15,29 +15,17 @@ const HAS_DIR_PICKER = typeof window.showDirectoryPicker === 'function';
 const state = {
   mode: 'edit',
   project: null,
-  audios: {},            // trackId -> Audio
-  started: false,        // audio unlocked by a click on "preview"
-  currentTopTrack: null,
   sourceMode: false,     // true = showing raw markdown textarea instead of rendered view
   busy: '',              // status text while saving/opening
   autosaveError: false,
 };
 
 let _draggingSong = null;     // song id mid-drag for playlist reorder
-let _transportIndex = -1;     // index into songs() of the selected song
-let _transportSong  = null;   // id of the selected song
-let _transportPlaying = false;
-let _transportPaused = false;   // paused mid-song; play resumes, scrolling hands back to the text
-let _transportEl = null;        // the element the transport is playing
-let _transportGeneration = 0; // incremented on stop/skip to cancel stale ended-handlers
-let _transportAudio = null;   // ad-hoc Audio when the song has no text binding
-let _suppressScrollStop = false;
 let _imageRange = null;       // where "image" inserts after the file dialog returns
 
 const meta  = () => state.project.meta;
 const songs = () => state.project.meta.songs;
 const songById = id => songs().find(s => s.id === id);
-const songUrl = song => song && Project.urlFor(state.project, song.file);
 
 /* ==========================================================================
    Turndown setup (HTML -> Markdown)
@@ -94,11 +82,7 @@ async function boot() {
   setupImageButton();
   setupSourceToggle();
   setupSettingsPanel();
-  setupTransport();
-  window.addEventListener('scroll', () => {
-    if ((_transportPlaying || _transportPaused) && !_suppressScrollStop) stopTransport();
-    scheduleScroll();
-  }, { passive: true });
+  window.addEventListener('scroll', scheduleScroll, { passive: true });
   window.addEventListener('resize', scheduleScroll);
   document.getElementById('sidebar').addEventListener('scroll', scheduleScroll, { passive: true });
 
@@ -110,7 +94,7 @@ async function boot() {
 }
 
 function loadDefaults() {
-  const def = { fadeBuffer: 50, fontBody: 19, fontH1: 32, fontH2: 24, fontFamily: Fonts.DEFAULT, ...DEFAULT_COLORS };
+  const def = { fadeBuffer: 50, fontBody: 19, lineHeight: 1.75, fontH1: 32, fontH2: 24, fontFamily: Fonts.DEFAULT, ...DEFAULT_COLORS };
   try { return { ...def, ...JSON.parse(localStorage.getItem(DEFAULTS_KEY) || '{}') }; }
   catch { return def; }
 }
@@ -121,11 +105,6 @@ function showWelcome(show) {
 
 /* Swap in a project and render everything */
 function loadProject(p) {
-  if (_transportPlaying || _transportPaused) stopTransport();
-  Object.values(state.audios).forEach(a => a.pause());
-  state.audios = {};
-  _transportIndex = -1;
-  _transportSong = null;
   if (state.project && state.project !== p) Project.revokeUrls(state.project);
   if (state.sourceMode) toggleSourceMode(false);
 
@@ -376,10 +355,8 @@ async function saveToFolder() {
 function afterFileCheck({ adopted, failed }) {
   state.unreadable = new Set(failed);
   if (adopted.length) {
-    Object.values(state.audios).forEach(a => a.pause());
-    state.audios = {};
-    if (_transportPlaying || _transportPaused) stopTransport();
-    renderText(); // new blob URLs for audio and images
+    renderText(); // new blob URLs for images
+    if (state.mode === 'view') openPreview(); // and for the songs playing there
   }
   renderPlaylist();
   const names = paths => paths.map(path => '  • ' + path.replace(/^(songs|images)\//, '')).join('\n');
@@ -501,12 +478,6 @@ function renderPlaylist() {
       reorderSongs(_draggingSong, song.id, insertBefore);
     });
 
-    li.addEventListener('click', () => {
-      if (state.mode !== 'view') return;
-      selectPlaylistItem(i);
-      playTransport();
-    });
-
     li.querySelectorAll('[data-field]').forEach(el => {
       el.addEventListener('dblclick', () => {
         if (state.mode === 'edit') editSongField(li, el, song);
@@ -520,13 +491,6 @@ function renderPlaylist() {
 
     ol.appendChild(li);
   });
-  // Restore selected highlight and sync index after re-render (e.g. after reorder)
-  if (_transportSong) {
-    _transportIndex = songs().findIndex(s => s.id === _transportSong);
-    ol.querySelectorAll('.playlist-item').forEach(li => {
-      li.classList.toggle('selected', li.dataset.song === _transportSong);
-    });
-  }
   refreshPlaylistColors();
 }
 
@@ -584,7 +548,6 @@ function editSongField(li, el, song) {
     if (commit && value !== before) {
       song[field] = value;
       markDirty();
-      updateNowPlaying();
     }
     renderPlaylist();
   };
@@ -633,7 +596,6 @@ function removeSong(id) {
     : `Remove ${label} from this playlist?`;
   if (!confirm(msg)) return;
 
-  if (_transportSong === id) stopTransport();
   trackIds.forEach(t => {
     document.querySelectorAll(`#text [data-track="${cssEsc(t)}"]`).forEach(unwrapSpan);
     document.querySelectorAll(`#text [data-keyword="${cssEsc(t)}"]`).forEach(k => {
@@ -701,7 +663,6 @@ function renderText() {
     state.project.text = _renderedMd;
     markDirty();
   }
-  setupAudio();
   applyEditorChrome();
   scheduleScroll();
 }
@@ -758,30 +719,6 @@ function paintSpans() {
    Audio
    ========================================================================== */
 
-function setupAudio() {
-  const next = {};
-  Object.entries(meta().tracks).forEach(([id, t]) => {
-    const url = songUrl(songById(t.song));
-    if (!url) return;
-    const existing = state.audios[id];
-    if (existing && existing.dataset.song === t.song) {
-      next[id] = existing;
-    } else {
-      if (existing) existing.pause();
-      const a = new Audio(url);
-      a.loop = true;
-      a.volume = 0;
-      a.preload = 'metadata';
-      a.dataset.song = t.song;
-      next[id] = a;
-    }
-  });
-  Object.entries(state.audios).forEach(([id, a]) => {
-    if (next[id] !== a) a.pause();
-  });
-  state.audios = next;
-}
-
 let _rafPending = false;
 function scheduleScroll() {
   if (_rafPending) return;
@@ -789,92 +726,9 @@ function scheduleScroll() {
   requestAnimationFrame(() => {
     _rafPending = false;
     if (!state.project) return;
-    updateAudio();
     updateKeywordLines();
   });
 }
-
-function updateAudio() {
-  if (state.mode === 'edit') return;
-  if (_transportPlaying || _transportPaused) { updateTransportVolumeBars(); return; }
-  const vh = window.innerHeight;
-  const fullThresh = vh * 0.17;
-  // fadeBuffer 0→100 maps to vh * 0.20 → vh * 0.90 (default 50 = vh * 0.55)
-  const fadeRange = vh * (0.20 + (meta().fadeBuffer / 100) * 0.70);
-
-  const volByTrack = {};
-  document.querySelectorAll('#text [data-track]').forEach(span => {
-    const id = span.dataset.track;
-    if (!state.audios[id]) return;
-    const rect = span.getBoundingClientRect();
-    if (rect.bottom < 0 || rect.top > vh) {
-      if (volByTrack[id] === undefined) volByTrack[id] = 0;
-      return;
-    }
-    const eTop = Math.max(rect.top, 0);
-    const eBot = Math.min(rect.bottom, vh);
-    const mid  = (eTop + eBot) / 2;
-    const dist = Math.abs(mid - vh / 2);
-    let v;
-    if (dist <= fullThresh) v = 1;
-    else if (dist >= fadeRange) v = 0;
-    else v = 1 - (dist - fullThresh) / (fadeRange - fullThresh);
-    volByTrack[id] = Math.max(volByTrack[id] || 0, v);
-  });
-
-  // Aggregate volume per song (multiple track IDs can share a song)
-  const volBySong = {};
-  let topTrack = null, topVol = 0;
-  Object.entries(state.audios).forEach(([id, a]) => {
-    const v = volByTrack[id] || 0;
-    a.volume = clamp01(v) * 0.85;
-    if (state.started) {
-      if (v > 0.03 && a.paused) a.play().catch(() => {});
-      else if (v <= 0.03 && !a.paused) a.pause();
-    }
-    if (v > topVol) { topVol = v; topTrack = id; }
-    const song = meta().tracks[id]?.song;
-    if (song) volBySong[song] = Math.max(volBySong[song] || 0, v);
-  });
-
-  updatePlaylistVolumes(volBySong);
-
-  if (topTrack !== state.currentTopTrack) {
-    state.currentTopTrack = topTrack;
-    updateNowPlaying();
-  }
-}
-
-function songLabel(song) {
-  return `${song.title || 'untitled'}${song.artist ? ' — ' + song.artist : ''}`;
-}
-
-function updateNowPlaying() {
-  const el = document.getElementById('now-playing');
-  let song = null;
-  if ((_transportPlaying || _transportPaused) && _transportSong) {
-    song = songById(_transportSong);
-  } else if (state.currentTopTrack) {
-    song = songById(meta().tracks[state.currentTopTrack]?.song);
-  }
-  if (!song) { el.textContent = ''; return; }
-  const label = songLabel(song);
-  // Triple-spaced so the marquee feels continuous
-  el.textContent = `now playing · ${label}    ·    ${label}    ·    ${label}    `;
-  if (!_transportPlaying) {
-    scrollPlaylistToSelected(document.querySelector(`.playlist-item[data-song="${cssEsc(song.id)}"]`));
-  }
-}
-
-function updatePlaylistVolumes(volBySong) {
-  document.querySelectorAll('.playlist-item').forEach(li => {
-    const v = volBySong[li.dataset.song] || 0;
-    li.style.setProperty('--vol', v.toFixed(3));
-    li.classList.toggle('playing', v > 0.03);
-  });
-}
-
-function clamp01(x) { return Math.max(0, Math.min(1, x)); }
 
 /* ==========================================================================
    Keyword lines (SVG overlay)
@@ -935,9 +789,7 @@ function cssEsc(s) {
 
 function setupModeToggle() {
   document.getElementById('btn-view').addEventListener('click', () => {
-    if (state.mode === 'view') return;
-    setMode('view');
-    unlockAudio();
+    if (state.mode !== 'view') setMode('view');
   });
   document.getElementById('btn-edit').addEventListener('click', () => setMode('edit'));
   // Don't keep focus on these buttons, or Space would press them again instead of scrolling
@@ -945,14 +797,6 @@ function setupModeToggle() {
 }
 
 // Called from the "preview" click so autoplay rules let these elements play
-function unlockAudio() {
-  state.started = true;
-  const tries = Object.values(state.audios).map(a =>
-    a.play().then(() => { a.pause(); a.currentTime = 0; }).catch(() => {})
-  );
-  Promise.allSettled(tries).then(scheduleScroll);
-}
-
 function setMode(m) {
   if (m !== 'edit' && state.sourceMode) toggleSourceMode(false);
   if (m === 'view' && state.mode === 'edit' && state.project) afterEdit();
@@ -966,17 +810,48 @@ function setMode(m) {
   text.contentEditable = m === 'edit';
   text.spellcheck = m === 'edit';
 
-  if (m === 'edit') {
-    if (_transportPlaying || _transportPaused) stopTransport();
-    Object.values(state.audios).forEach(a => a.pause());
-    updatePlaylistVolumes({});
-    document.getElementById('now-playing').textContent = '';
-    state.currentTopTrack = null;
-  } else if (state.project) {
-    renderText(); // re-render from markdown so we drop handles and re-clean
-  }
+  if (m === 'edit') closePreview();
+  else if (state.project) openPreview();
   applyEditorChrome();
   scheduleScroll();
+}
+
+/* ==========================================================================
+   Preview: the real reader (reader.js) in a frame, behaving exactly like an
+   exported page; songs and images come straight from the project.
+   ========================================================================== */
+
+let _previewToken = 0;
+
+async function openPreview() {
+  const frame = document.getElementById('preview');
+  const token = ++_previewToken;
+  const html = await Exporter.preview(state.project);
+  if (token !== _previewToken || state.mode !== 'view') return;
+  frame.srcdoc = html;
+  // Set up as soon as the reader has run — not on 'load', which waits for the
+  // font and images and would yank the page back after the user has scrolled
+  const ready = () => {
+    if (token !== _previewToken) return;
+    const win = frame.contentWindow;
+    if (!win || !win.mixtapeReader) { requestAnimationFrame(ready); return; }
+    frame.focus();
+    // waveforms: analysed in the background (one song at a time), handed over as each finishes
+    meta().songs.forEach(s => {
+      const blob = state.project.files.get(s.file);
+      if (blob) Exporter.peaksFor(blob).then(bytes => {
+        if (bytes && token === _previewToken) win.mixtapeReader?.addPeaks(s.id, bytes);
+      });
+    });
+  };
+  requestAnimationFrame(ready);
+}
+
+function closePreview() {
+  ++_previewToken;
+  const frame = document.getElementById('preview');
+  frame.removeAttribute('srcdoc'); // unloading the page stops its audio
+  frame.src = 'about:blank';
 }
 
 /* ==========================================================================
@@ -1013,6 +888,7 @@ function applyDocStyle() {
   const text = document.getElementById('text');
   text.style.setProperty('--text-font', Fonts.use(meta().fontFamily));
   text.style.setProperty('--font-body', meta().fontBody + 'px');
+  text.style.setProperty('--line-height', meta().lineHeight);
   text.style.setProperty('--font-h1',   meta().fontH1   + 'px');
   text.style.setProperty('--font-h2',   meta().fontH2   + 'px');
 }
@@ -1021,6 +897,7 @@ function applyDocStyle() {
 const SLIDERS = [
   { id: 'fade-buffer', key: 'fadeBuffer' },
   { id: 'font-body',   key: 'fontBody', num: 'font-body-num' },
+  { id: 'line-height', key: 'lineHeight', num: 'line-height-num', decimals: 2 },
   { id: 'font-h1',     key: 'fontH1',   num: 'font-h1-num' },
   { id: 'font-h2',     key: 'fontH2',   num: 'font-h2-num' },
 ];
@@ -1071,9 +948,10 @@ function setupSettingsPanel() {
     scheduleScroll(); // text reflows, keyword lines move
   });
 
-  SLIDERS.forEach(({ id, key, num }) => {
+  SLIDERS.forEach(({ id, key, num, decimals = 0 }) => {
     const sl = document.getElementById(id);
     const box = num && document.getElementById(num);
+    const parse = v => { const f = 10 ** decimals; return Math.round(parseFloat(v) * f) / f; };
     const set = value => {
       meta()[key] = value;
       sl.value = value;
@@ -1082,15 +960,15 @@ function setupSettingsPanel() {
       markDirty();
       scheduleScroll();
     };
-    sl.addEventListener('input', () => set(parseInt(sl.value, 10)));
+    sl.addEventListener('input', () => set(parse(sl.value)));
     if (!box) return;
     // Typing applies as soon as it's a number in range; leaving the field snaps it into range
     box.addEventListener('input', () => {
-      const v = parseInt(box.value, 10);
+      const v = parse(box.value);
       if (v >= +box.min && v <= +box.max) set(v);
     });
     box.addEventListener('change', () => {
-      const v = Math.round(Math.min(+box.max, Math.max(+box.min, parseFloat(box.value) || meta()[key])));
+      const v = parse(Math.min(+box.max, Math.max(+box.min, parseFloat(box.value) || meta()[key])));
       box.value = v;
       if (v !== meta()[key]) set(v);
     });
@@ -1542,14 +1420,6 @@ function mergePassages(root) {
   });
 }
 
-function unwrapSpan(span) {
-  span.querySelectorAll('.handle').forEach(h => h.remove());
-  const parent = span.parentNode;
-  while (span.firstChild) parent.insertBefore(span.firstChild, span);
-  parent.removeChild(span);
-  parent.normalize();
-}
-
 // Bold / italic toggle on the selection (⌘B / ⌘I also work natively).
 // <b>/<i> become **…** / _…_ in the markdown.
 function setupFormatButtons() {
@@ -1721,182 +1591,7 @@ function afterEdit() {
 
   refreshPlaylistColors();
   applyEditorChrome();
-  setupAudio();
   scheduleScroll();
-}
-
-/* ==========================================================================
-   Transport (playlist navigation + sequential playback, preview only)
-   ========================================================================== */
-
-function setupTransport() {
-  document.getElementById('btn-playpause').addEventListener('click', togglePlay);
-  document.getElementById('btn-stop').addEventListener('click', stopTransport);
-  document.getElementById('btn-next').addEventListener('click', nextTransport);
-  document.getElementById('btn-prev').addEventListener('click', prevTransport);
-
-  document.addEventListener('keydown', e => {
-    if (state.mode === 'edit' || !state.project) return;
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
-    // Space is left alone so it scrolls the page like any reader expects
-    if (e.key === 'ArrowLeft') { e.preventDefault(); prevTransport(); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); nextTransport(); }
-  });
-}
-
-function togglePlay() {
-  if (_transportPlaying) {
-    pauseTransport();
-  } else if (_transportPaused && _transportEl) {
-    resumeTransport();
-  } else {
-    if (_transportIndex < 0 && songs().length > 0) selectPlaylistItem(0);
-    playTransport();
-  }
-}
-
-function selectPlaylistItem(index) {
-  _transportIndex = index;
-  _transportSong  = songs()[index]?.id || null;
-  document.querySelectorAll('.playlist-item').forEach((li, i) => {
-    li.classList.toggle('selected', i === index);
-  });
-}
-
-function findTrackForSong(songId) {
-  const entry = Object.entries(meta().tracks).find(([, t]) => t.song === songId);
-  return entry ? entry[0] : null;
-}
-
-function playTransport() {
-  if (_transportIndex < 0 || !_transportSong) return;
-  ++_transportGeneration;
-  const gen = _transportGeneration;
-
-  // Silence all scroll-driven audios and disable their looping
-  Object.values(state.audios).forEach(a => { a.pause(); a.loop = false; a.volume = 0; });
-  if (_transportAudio) { _transportAudio.pause(); _transportAudio = null; }
-
-  // Use existing track audio if bound to text, otherwise create an ad-hoc Audio
-  const trackId = findTrackForSong(_transportSong);
-  let audio;
-  if (trackId && state.audios[trackId]) {
-    audio = state.audios[trackId];
-  } else {
-    const url = songUrl(songById(_transportSong));
-    if (!url) { nextTransport(); return; }
-    audio = new Audio(url);
-    _transportAudio = audio;
-  }
-  audio.loop = false;
-  audio.currentTime = 0;
-  audio.volume = 0.85;
-  audio.play().catch(() => {});
-  onTransportEnd(audio, gen);
-  _transportEl = audio;
-  _transportPaused = false;
-
-  _transportPlaying = true;
-  updateTransportUI();
-  updateTransportVolumeBars();
-  updateNowPlaying();
-  scrollPlaylistToSelected();
-  if (trackId) scrollToTrack(trackId);
-}
-
-// Advance to the next song when this one finishes — unless the transport has
-// since been paused, stopped or skipped (each of those bumps the generation)
-function onTransportEnd(audio, gen) {
-  audio.addEventListener('ended', () => {
-    if (gen === _transportGeneration) nextTransport();
-  }, { once: true });
-}
-
-function pauseTransport() {
-  ++_transportGeneration;
-  if (_transportEl) _transportEl.pause();
-  _transportPlaying = false;
-  _transportPaused = true;
-  updateTransportUI();
-  updateNowPlaying();
-}
-
-function resumeTransport() {
-  const gen = ++_transportGeneration;
-  _transportEl.loop = false;
-  _transportEl.volume = 0.85;
-  _transportEl.play().catch(() => {});
-  onTransportEnd(_transportEl, gen);
-  _transportPlaying = true;
-  _transportPaused = false;
-  updateTransportUI();
-  updateTransportVolumeBars();
-  updateNowPlaying();
-}
-
-function stopTransport() {
-  ++_transportGeneration;
-  Object.values(state.audios).forEach(a => {
-    a.pause();
-    a.currentTime = 0;
-    a.loop = true;
-    a.volume = 0;
-  });
-  if (_transportAudio) { _transportAudio.pause(); _transportAudio = null; }
-  _transportPlaying = false;
-  _transportPaused = false;
-  _transportEl = null;
-  updateTransportUI();
-  updateNowPlaying();
-  updatePlaylistVolumes({});
-  scheduleScroll(); // re-engage scroll-driven engine
-}
-
-function nextTransport() {
-  if (_transportIndex >= songs().length - 1) { stopTransport(); return; }
-  selectPlaylistItem(_transportIndex + 1);
-  playTransport();
-}
-
-function prevTransport() {
-  // If more than 3 seconds in, restart current song; otherwise go to previous
-  const audio = _transportEl;
-  if (audio && audio.currentTime > 3) { audio.currentTime = 0; return; }
-  if (_transportIndex <= 0) return;
-  selectPlaylistItem(_transportIndex - 1);
-  playTransport();
-}
-
-function scrollToTrack(trackId) {
-  const span = document.querySelector(`#text [data-track="${cssEsc(trackId)}"]`);
-  if (!span) return;
-  const rect = span.getBoundingClientRect();
-  _suppressScrollStop = true;
-  window.scrollTo({
-    top: window.scrollY + rect.top + rect.height / 2 - window.innerHeight / 2,
-    behavior: 'smooth',
-  });
-  // Re-enable after smooth scroll animation has had time to finish
-  setTimeout(() => { _suppressScrollStop = false; }, 700);
-}
-
-function updateTransportUI() {
-  document.getElementById('btn-playpause').textContent = _transportPlaying ? '⏸' : '▶';
-}
-
-function scrollPlaylistToSelected(li) {
-  const sidebar = document.getElementById('sidebar');
-  if (!li) li = document.querySelector('.playlist-item.selected');
-  if (!li || !sidebar) return;
-  const target = li.offsetTop + li.offsetHeight / 2 - sidebar.clientHeight / 2;
-  sidebar.scrollTo({ top: target, behavior: 'smooth' });
-}
-
-function updateTransportVolumeBars() {
-  const vol = {};
-  if (_transportSong) vol[_transportSong] = 1.0;
-  updatePlaylistVolumes(vol);
 }
 
 /* ==========================================================================

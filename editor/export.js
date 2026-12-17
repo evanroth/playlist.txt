@@ -19,6 +19,53 @@ const Exporter = (() => {
   // JSON that can sit inside <script> without ending it early
   const scriptJson = v => JSON.stringify(v).replace(/</g, '\\u003c');
 
+  /* Waveform envelopes: PEAK_RATE loudness values per second, 0–255 each.
+     Decoded once per file (cached), so preview and exports share the work. */
+  const PEAK_RATE = 40;
+  const peakCache = new WeakMap();
+
+  let peakQueue = Promise.resolve(); // one decode at a time: a decoded song is ~100 MB
+
+  function peaksFor(blob) {
+    if (!peakCache.has(blob)) {
+      const job = peakQueue.then(() => computePeaks(blob)).catch(() => null);
+      peakQueue = job;
+      peakCache.set(blob, job);
+    }
+    return peakCache.get(blob);
+  }
+
+  async function computePeaks(blob) {
+    const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const buf = await new Ctx(1, 1, 44100).decodeAudioData(await blob.arrayBuffer());
+    const chans = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+    const step = buf.sampleRate / PEAK_RATE;
+    const out = new Uint8Array(Math.ceil(buf.duration * PEAK_RATE));
+    for (let i = 0; i < out.length; i++) {
+      const start = Math.floor(i * step), end = Math.min(chans[0].length, Math.floor((i + 1) * step));
+      let peak = 0;
+      for (const ch of chans) for (let j = start; j < end; j += 4) { const v = Math.abs(ch[j]); if (v > peak) peak = v; }
+      out[i] = Math.min(255, Math.round(peak * 255));
+    }
+    return out;
+  }
+
+  function toBase64(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
+  async function addPeaks(p, songs, onProgress) {
+    for (let i = 0; i < songs.length; i++) {
+      const blob = p.files.get(p.meta.songs.find(s => s.id === songs[i].id)?.file);
+      if (!blob || !(songs[i].src || songs[i].embed)) continue;
+      onProgress(`analysing songs for waveforms… ${i + 1}/${songs.length}`);
+      const peaks = await peaksFor(blob);
+      if (peaks) songs[i].peaks = toBase64(peaks);
+    }
+  }
+
   function dataUrl(blob) {
     return new Promise((res, rej) => {
       const r = new FileReader();
@@ -115,9 +162,9 @@ const Exporter = (() => {
       style: {
         bgColor: m.bgColor, textColor: m.textColor, tone: luminance(m.bgColor) < 0.25 ? 'dark' : 'light',
         fontStack: Fonts.byKey(m.fontFamily).stack,
-        fontBody: m.fontBody, fontH1: m.fontH1, fontH2: m.fontH2, fadeBuffer: m.fadeBuffer,
+        fontBody: m.fontBody, lineHeight: m.lineHeight, fontH1: m.fontH1, fontH2: m.fontH2, fadeBuffer: m.fadeBuffer,
       },
-      songs, tracks,
+      songs, tracks, peakRate: PEAK_RATE,
     };
   }
 
@@ -131,15 +178,15 @@ const Exporter = (() => {
       font.css ? `<style>\n${font.css}\n</style>\n` : '',
       `<style>${READER_CSS}</style>\n</head>\n<body>\n`,
       `<div id="gate"><div class="gate-inner"><h1 id="gate-title">${title}</h1><p id="gate-author"></p>`,
-      `<button id="gate-play" disabled>loading…</button><p class="gate-hint">best with headphones · scroll to play</p></div></div>\n`,
+      `<button id="gate-play" disabled>loading…</button><p class="gate-hint">best with headphones on a laptop · scroll to play</p></div></div>\n`,
       `<div id="marquee"><div id="marquee-inner"><span id="now-playing"></span></div></div>\n`,
       `<main id="layout">\n<aside id="sidebar"><h2 class="sidebar-heading">playlist</h2><ol id="playlist"></ol>\n`,
       `<div id="transport"><button id="btn-prev" title="previous">⏮</button><button id="btn-playpause" title="play / pause">▶</button><button id="btn-stop" title="stop">■</button><button id="btn-next" title="next">⏭</button></div></aside>\n`,
       `<section id="text-pane"><article id="text" class="prose">\n${textHtml}\n</article></section>\n</main>\n`,
-      `<svg id="overlay-svg" xmlns="http://www.w3.org/2000/svg"></svg>\n`,
+      `<svg id="overlay-svg" xmlns="http://www.w3.org/2000/svg"></svg>\n<canvas id="wave"></canvas>\n`,
       `<script type="application/json" id="mixtape-data">${scriptJson(data)}</script>\n`,
       ...audioParts,
-      `<script>\n(${readerMain.toString()})();\n</script>\n</body>\n</html>\n`,
+      `<script>\n${mixtapeWaveform.toString()}\n(${readerMain.toString()})();\n</script>\n</body>\n</html>\n`,
     ];
   }
 
@@ -164,6 +211,7 @@ const Exporter = (() => {
       }
       songs.push(entry);
     }
+    await addPeaks(p, songs, onProgress);
     onProgress('packing images and font…');
     const textHtml = await renderText(p, async (path, blob) => dataUrl(blob));
     const font = await fontCss(Fonts.byKey(p.meta.fontFamily), 'inline');
@@ -190,6 +238,7 @@ const Exporter = (() => {
       }
       songs.push(entry);
     }
+    await addPeaks(p, songs, onProgress);
     const imageNames = new Map(); // project path -> exported name (an image used twice is packed once)
     const textHtml = await renderText(p, async (path, blob) => {
       if (imageNames.has(path)) return imageNames.get(path);
@@ -208,6 +257,19 @@ const Exporter = (() => {
     root.file('README.txt', readme(p, folder));
     const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' }, m => onProgress(`making .zip… ${Math.round(m.percent)}%`));
     return { blob, name: `${folder}-web.zip`, failed };
+  }
+
+  /* The editor's preview: the same page, but songs and images point at the
+     project's files (blob URLs) and the font is linked rather than embedded.
+     Waveforms are handed in later as they're analysed (mixtapeReader.addPeaks). */
+  async function preview(p) {
+    const songs = p.meta.songs.map(s => ({
+      id: s.id, title: s.title, artist: s.artist,
+      src: p.files.has(s.file) ? Project.urlFor(p, s.file) : null,
+    }));
+    const textHtml = await renderText(p, async path => Project.urlFor(p, path));
+    const link = Fonts.googleUrl(Fonts.byKey(p.meta.fontFamily));
+    return page(p, { textHtml, data: pageData(p, songs), font: { css: '', files: [], link } }).join('');
   }
 
   function readme(p, folder) {
@@ -238,5 +300,5 @@ ABOUT THE MUSIC
     return kind === 'single' ? bytes * 4 / 3 : bytes;
   }
 
-  return { singleFile, webFolder, estimate };
+  return { singleFile, webFolder, preview, estimate, peaksFor, PEAK_RATE };
 })();

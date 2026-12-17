@@ -77,7 +77,8 @@ aside#sidebar {
 /* Playlist */
 #playlist { list-style: none; padding: 0; margin: 0; }
 .playlist-item {
-  padding: 10px 0 10px 14px; margin-bottom: 4px; cursor: pointer;
+  /* reach across the sidebar's right padding so the playing shade meets the scrollbar */
+  padding: 10px 28px 10px 14px; margin: 0 -28px 4px 0; cursor: pointer;
   border-left: 2px solid transparent; transition: border-color 0.25s;
   --track-color: transparent; --vol: 0;
   user-select: none; position: relative; overflow: hidden; isolation: isolate;
@@ -97,6 +98,13 @@ aside#sidebar {
 .song-title { font-size: 15px; color: var(--ink); }
 .song-artist { font-size: 12px; color: var(--ink-soft); margin-left: 28px; font-style: italic; position: relative; z-index: 1; }
 .playlist-item.unavailable { opacity: 0.45; cursor: default; }
+.playlist-item.loading .song-title::after {
+  content: ' · loading';
+  font-family: var(--sans); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--ink-faint); font-style: normal;
+  animation: loading-pulse 1.2s ease-in-out infinite;
+}
+@keyframes loading-pulse { 50% { opacity: 0.35; } }
 
 /* Transport */
 #transport { display: flex; justify-content: center; gap: 2px; padding: 16px 0 0; border-top: 1px solid var(--rule); margin-top: 20px; }
@@ -108,13 +116,15 @@ aside#sidebar {
 #transport button:hover { color: var(--ink); background: var(--hover); }
 
 /* Text */
-#text-pane { grid-column: 2; padding: 60px 60px 160px; max-width: 840px; }
-#text { padding: 80px 84px; min-height: 80vh; font-family: var(--text-font, var(--serif)); font-size: var(--font-body, 19px); line-height: 1.75; }
+/* The first line of text lines up with the top of the PLAYLIST heading (both 40px down) */
+#text-pane { grid-column: 2; padding: 40px 60px 160px; max-width: 840px; }
+#text { padding: 0 84px 80px; min-height: 80vh; font-family: var(--text-font, var(--serif)); font-size: var(--font-body, 19px); line-height: var(--line-height, 1.75); }
 #text h1, #text h2, #text h3 { font-family: var(--text-font, var(--serif)); font-weight: 700; margin-top: 1.6em; margin-bottom: 0.6em; letter-spacing: -0.01em; }
 #text h1 { font-size: var(--font-h1, 32px); margin-top: 0.3em; }
 #text h2 { font-size: var(--font-h2, 24px); margin-top: 2em; }
 #text h3 { font-size: 1.05em; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); }
 #text p { margin: 0 0 1.2em; }
+#text > :first-child, #text > :first-child > img:first-child { margin-top: 0; }
 #text p::after { content: ''; display: table; clear: both; }
 #text blockquote { border-left: 2px solid var(--ink-faint); margin: 1.4em 0; padding: 0 0 0 1.2em; color: var(--ink-soft); font-style: italic; }
 #text hr { border: none; text-align: center; margin: 2.4em 0; }
@@ -142,15 +152,117 @@ aside#sidebar {
 body[data-tone="dark"] [data-keyword] { background: var(--track-color); color: #16171b; }
 
 #overlay-svg { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 4; }
+/* waveform trails sit behind the text: body is see-through, html keeps the page colour */
+body { background: transparent; }
+#wave { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: -1; }
 
 @media (max-width: 820px) {
   main#layout { grid-template-columns: 1fr; }
-  aside#sidebar { position: static; width: auto; border-right: none; border-bottom: 1px solid var(--rule); padding: 24px 16px; max-height: 220px; }
-  #text-pane { padding: 24px 16px 140px; max-width: none; }
+  /* Phones: no playlist column, just the text with the waveforms under it. The
+     playlist is still there, unseen, and keeps scrolling to the playing song:
+     its rows are where the waveforms run across the screen. */
+  aside#sidebar { visibility: hidden; pointer-events: none; }
+  #text-pane { grid-column: 1; padding: 24px 16px 140px; max-width: none; }
   #text { padding: 16px 0; }
   #overlay-svg { display: none; }
 }
 `;
+
+/* --------------------------------------------------------------------------
+   Waveform trails: each playing song draws its waveform from its playlist row
+   out across the page, newest sound at the left, scrolling right over time.
+   Height follows the song's current volume. Like readerMain, this is copied
+   into exports with toString(), so it must not use anything outside itself.
+
+   opts:
+     canvas            fixed, full-viewport canvas behind the text
+     getVoices()       [{ song, time, vol }] for each sounding element
+                       (time = playback position in s, vol = 0..1)
+     rowFor(song)      { x, y } where the trail starts, or null to hide it
+     clip()            { top, bottom } vertical range trails may occupy
+     colorFor(song)    CSS color of the song
+     peaksFor(song)    { data: Uint8Array, rate } amplitude envelope, or null
+   -------------------------------------------------------------------------- */
+function mixtapeWaveform(opts) {
+  const SPEED = 60;        // px per second the trail moves right
+  const HEIGHT = 26;       // px from the centre line at full amplitude + volume
+  const ALPHA = 0.5;       // over the page; reads darker than the 22% highlight tint
+  const canvas = opts.canvas;
+  const ctx = canvas.getContext('2d');
+  const trails = new Map(); // song -> [{ t: wall ms, a: 0..1 }], oldest first
+  let raf = 0;
+
+  function amplitude(song, time) {
+    const p = opts.peaksFor(song);
+    if (!p || !p.data.length) return 0;
+    const f = time * p.rate;
+    const i = Math.floor(f);
+    if (i < 0 || i >= p.data.length) return 0;
+    const a = p.data[i], b = p.data[Math.min(i + 1, p.data.length - 1)];
+    return (a + (b - a) * (f - i)) / 255;
+  }
+
+  function frame(now) {
+    raf = 0;
+    const dpr = window.devicePixelRatio || 1;
+    const w = window.innerWidth, h = window.innerHeight;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // record: the loudest element per song (a song can sound in two passages)
+    const loudest = new Map();
+    for (const v of opts.getVoices()) {
+      if (!loudest.has(v.song) || loudest.get(v.song).vol < v.vol) loudest.set(v.song, v);
+    }
+    loudest.forEach((v, song) => {
+      if (!trails.has(song)) trails.set(song, []);
+      trails.get(song).push({ t: now, a: amplitude(song, v.time) * Math.max(0, Math.min(1, v.vol)) });
+    });
+
+    // forget what has scrolled off the right edge
+    const maxAge = (w / SPEED) * 1000 + 500;
+    trails.forEach((pts, song) => {
+      while (pts.length && now - pts[0].t > maxAge) pts.shift();
+      if (!pts.length) trails.delete(song);
+    });
+
+    const clip = opts.clip();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, clip.top, w, clip.bottom - clip.top);
+    ctx.clip();
+    trails.forEach((pts, song) => {
+      const row = opts.rowFor(song);
+      if (!row || pts.length < 2) return;
+      ctx.beginPath();
+      for (let i = pts.length - 1; i >= 0; i--) {          // top edge, newest (left) to oldest
+        const x = row.x + ((now - pts[i].t) / 1000) * SPEED;
+        ctx.lineTo(x, row.y - pts[i].a * HEIGHT);
+      }
+      for (let i = 0; i < pts.length; i++) {               // bottom edge back again
+        const x = row.x + ((now - pts[i].t) / 1000) * SPEED;
+        ctx.lineTo(x, row.y + pts[i].a * HEIGHT);
+      }
+      ctx.closePath();
+      ctx.globalAlpha = ALPHA;
+      ctx.fillStyle = opts.colorFor(song);
+      ctx.fill();
+    });
+    ctx.restore();
+
+    if (loudest.size || trails.size) raf = requestAnimationFrame(frame);
+  }
+
+  return {
+    // call whenever something may have started playing; the loop stops itself when idle
+    wake() { if (!raf) raf = requestAnimationFrame(frame); },
+    clear() { trails.clear(); ctx.clearRect(0, 0, canvas.width, canvas.height); },
+  };
+}
 
 function readerMain() {
   const data = JSON.parse(document.getElementById('mixtape-data').textContent);
@@ -162,12 +274,35 @@ function readerMain() {
 
   let started = false;
   let currentTop = null;
-  const audios = {};   // trackId -> HTMLAudioElement (created when first needed)
+  let currentLoading = false;
+  const audios = {};   // songId -> HTMLAudioElement, only while the song is wanted (see updateAudio).
+                       // One per song: a song bound to two passages must not play twice over itself.
   const urls = {};     // songId -> playable URL
-  const pool = [];     // elements unlocked by the play click, handed out later
+  const pool = [];     // spare elements (unlocked by the play click), reused for new songs
+  const saved = {};    // songId -> playback position when its element was released
 
-  let tIndex = -1, tSong = null, tPlaying = false, tPaused = false, tEl = null, tGen = 0, tAdhoc = null;
-  let suppressScrollStop = false;
+  // Loading policy. Browsers keep a media element's connection open even when
+  // it's paused and fully loaded, and stop serving new media requests once ~6
+  // are open — so only MAX_OPEN songs may hold an element at a time:
+  //  - audible songs (loaded fully);
+  //  - up to PREFETCH upcoming passages within AHEAD viewport heights, loaded
+  //    just enough to start instantly (preload drops to 'metadata');
+  //  - everything else is released at once (position remembered; going back
+  //    reloads from the browser cache).
+  const AHEAD = 1.5, PREFETCH = 2, MAX_OPEN = 4;
+
+  // Two play modes:
+  //  manual — the default: whatever passage is on screen plays, driven by scrolling.
+  //  auto   — entered with ■ (or space while music plays). It starts stopped;
+  //           ▶ or space then plays the playlist in order, each song once, with
+  //           the page scrolling through each song's passage as it plays.
+  //           Any scrolling by the reader returns to manual.
+  let mode = 'manual';
+  let autoIndex = -1;      // playlist index auto mode is on
+  let autoEl = null;       // the element playing it (null when stopped)
+  let autoPlaying = false;
+  let autoGen = 0;         // bumped to cancel stale 'ended' handlers
+  let lastSetY = null;     // where *we* last scrolled the page, to tell it from the reader scrolling
 
   /* ---------------- style ---------------- */
   const st = data.style;
@@ -178,6 +313,8 @@ function readerMain() {
   text.style.setProperty('--font-body', st.fontBody + 'px');
   text.style.setProperty('--font-h1', st.fontH1 + 'px');
   text.style.setProperty('--font-h2', st.fontH2 + 'px');
+
+  text.style.setProperty('--line-height', st.lineHeight || 1.75);
   text.querySelectorAll('[data-track]').forEach(s => {
     const t = tracks[s.dataset.track];
     if (t) s.style.setProperty('--track-color', t.color);
@@ -209,18 +346,51 @@ function readerMain() {
     return urls[id];
   }
 
-  function audioFor(trackId) {
-    if (audios[trackId]) return audios[trackId];
-    const t = tracks[trackId];
-    const url = t && songUrl(t.song);
+  function audioFor(songId) {
+    if (audios[songId]) return audios[songId];
+    const url = songUrl(songId);
     if (!url) return null;
     const a = pool.pop() || new Audio();
-    a.src = url;
+    if (!a.__ready) {
+      a.__ready = true;
+      a.addEventListener('canplay', scheduleScroll);
+      // a failed or stalled load gets a few more tries instead of staying silent
+      a.addEventListener('error', () => {
+        if (!a.__song || audios[a.__song] !== a || (a.__retries || 0) >= 3) return;
+        a.__retries = (a.__retries || 0) + 1;
+        setTimeout(() => { if (audios[a.__song] === a) a.load(); }, 1000 * a.__retries);
+      });
+    }
+    a.__song = songId;
+    a.__retries = 0;
+    a.__since = performance.now();
+    a.__kicks = 0;
+    a.__want = false;
+    a.preload = 'auto';
     a.loop = true;
     a.volume = 0;
-    a.preload = 'auto';
-    audios[trackId] = a;
+    a.src = url;
+    if (saved[songId]) {
+      const at = saved[songId];
+      a.addEventListener('loadedmetadata', () => {
+        if (audios[songId] === a) try { a.currentTime = at % (a.duration || Infinity); } catch {}
+      }, { once: true });
+    }
+    audios[songId] = a;
     return a;
+  }
+
+  // Stop downloading a song nobody is near; keep the element for reuse
+  function release(songId) {
+    const a = audios[songId];
+    if (!a || a === autoEl) return;
+    saved[songId] = a.currentTime || saved[songId] || 0;
+    a.pause();
+    a.__song = null;
+    a.removeAttribute('src');
+    a.load();
+    delete audios[songId];
+    pool.push(a);
   }
 
   // A few samples of silence; playing it inside the click unlocks an element
@@ -236,20 +406,34 @@ function readerMain() {
   }
 
   /* ---------------- gate ---------------- */
+  // Every visit starts at the top: no restoring an old scroll position on reload
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
   const play = $('gate-play');
   play.disabled = false;
   play.textContent = '▶ play';
   play.addEventListener('click', () => {
     $('gate').classList.add('hidden');
+    window.scrollTo({ top: 0, behavior: 'instant' });
     started = true;
+    // Unlock elements inside this click: spares get a blip of silence; songs
+    // already loading ahead are started muted, then paused unless now wanted
     const silent = silentWav();
-    const count = Math.max(Object.keys(tracks).length, 1) + 2;
-    for (let i = 0; i < count; i++) {
+    const spares = Math.min(Object.keys(tracks).length, 6) + 2;
+    for (let i = 0; i < spares; i++) {
       const a = new Audio(silent);
-      a.play().then(() => a.pause()).catch(() => {});
+      a.play().then(() => { if (!a.__song) a.pause(); }).catch(() => {});
       pool.push(a);
     }
+    Object.values(audios).forEach(a => {
+      const v = a.volume;
+      a.volume = 0;
+      a.play().then(() => { if (!a.__want) a.pause(); else a.volume = v; }).catch(() => {});
+    });
     setTimeout(scheduleScroll, 50);
+    // Re-check twice a second: a passage the reader stopped on still starts once
+    // its song has loaded, even without another scroll
+    setInterval(() => { if (!document.hidden) updateAudio(); }, 500);
   });
 
   /* ---------------- playlist ---------------- */
@@ -268,9 +452,7 @@ function readerMain() {
     if (color) { li.classList.add('linked'); li.style.setProperty('--track-color', color); }
     li.addEventListener('click', () => {
       if (li.classList.contains('unavailable')) return;
-      if (!started) { play.click(); }
-      select(i);
-      playTransport();
+      playAuto(i);
     });
     ol.appendChild(li);
   });
@@ -283,54 +465,110 @@ function readerMain() {
     requestAnimationFrame(() => { raf = false; updateAudio(); updateKeywordLines(); });
   }
 
+  // A passage spanning several paragraphs is one span per paragraph; measure it
+  // as one block (first top to last bottom) so the gaps between don't dip.
+  function passageRects() {
+    const rects = {};
+    text.querySelectorAll('[data-track]').forEach(span => {
+      const r = span.getBoundingClientRect();
+      const o = rects[span.dataset.track];
+      rects[span.dataset.track] = o ? { top: Math.min(o.top, r.top), bottom: Math.max(o.bottom, r.bottom) } : { top: r.top, bottom: r.bottom };
+    });
+    return rects;
+  }
+
   function updateAudio() {
-    if (tPlaying || tPaused) { setVolumes(tSong ? { [tSong]: 1 } : {}); return; }
+    if (mode === 'auto') { autoTick(); return; }
     const vh = window.innerHeight;
     const full = vh * 0.17;
     const range = vh * (0.20 + (st.fadeBuffer / 100) * 0.70);
-    const vol = {};
-    text.querySelectorAll('[data-track]').forEach(span => {
-      const id = span.dataset.track;
-      const r = span.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > vh) { if (vol[id] === undefined) vol[id] = 0; return; }
-      const mid = (Math.max(r.top, 0) + Math.min(r.bottom, vh)) / 2;
-      const d = Math.abs(mid - vh / 2);
-      const v = d <= full ? 1 : d >= range ? 0 : 1 - (d - full) / (range - full);
-      vol[id] = Math.max(vol[id] || 0, v);
+    const vol = {}, dist = {}, ahead = {};
+    Object.entries(passageRects()).forEach(([id, r]) => {
+      const d = r.bottom < 0 ? -r.bottom : r.top > vh ? r.top - vh : 0; // px off screen
+      dist[id] = d;
+      if ((r.top + r.bottom) / 2 > vh / 2) ahead[id] = true; // still to come, reading down
+      if (d > 0) { vol[id] = 0; return; }
+      // full volume while the passage crosses the middle of the screen; outside
+      // it, fade with the distance from the middle to the passage's nearest edge
+      const centre = vh / 2;
+      const c = r.top <= centre && r.bottom >= centre ? 0 : Math.min(Math.abs(r.top - centre), Math.abs(r.bottom - centre));
+      vol[id] = c <= full ? 1 : c >= range ? 0 : 1 - (c - full) / (range - full);
     });
-    const bySong = {};
+
+    // Per song: the loudest / nearest of its passages (one player per song)
     let top = null, topV = 0;
+    const sVol = {}, sDist = {}, sAhead = {};
     Object.keys(tracks).forEach(id => {
-      const v = vol[id] || 0;
+      const s = tracks[id].song, v = vol[id] || 0;
       if (v > topV) { topV = v; top = id; }
-      const s = tracks[id].song;
-      bySong[s] = Math.max(bySong[s] || 0, v);
-      if (!started) return;
-      const a = v > 0.03 ? audioFor(id) : audios[id];
-      if (!a) return;
-      a.volume = Math.max(0, Math.min(1, v)) * 0.85;
-      if (v > 0.03 && a.paused) a.play().catch(() => {});
-      else if (v <= 0.03 && !a.paused) a.pause();
+      sVol[s] = Math.max(sVol[s] || 0, v);
+      sDist[s] = Math.min(sDist[s] ?? Infinity, dist[id] ?? Infinity);
+      if (ahead[id]) sAhead[s] = true;
     });
-    setVolumes(bySong);
-    if (top !== currentTop) { currentTop = top; nowPlaying(); }
+
+    // Wanted = audible now, plus the nearest few coming up (load those ahead) —
+    // but only once the audible ones have enough buffered, so they come first
+    const ids = Object.keys(sVol);
+    const want = new Set(ids.filter(id => sVol[id] > 0.03));
+    const audibleReady = [...want].every(id => !audios[id] || audios[id].readyState >= 3);
+    ids.filter(id => !want.has(id) && sAhead[id] && (audios[id] || audibleReady))
+      .filter(id => sDist[id] < AHEAD * vh)
+      .sort((a, b) => sDist[a] - sDist[b])
+      .slice(0, Math.max(0, Math.min(PREFETCH, MAX_OPEN - want.size)))
+      .forEach(id => want.add(id));
+
+    const loadingSongs = new Set();
+    ids.forEach(id => {
+      const v = sVol[id];
+      const s = id;
+      if (want.has(id)) {
+        const a = audioFor(id);
+        if (!a) return;
+        a.__want = v > 0.03;
+        // load ahead only as much as needed to start; audible songs load fully
+        const preload = a.__want || a.readyState < 3 ? 'auto' : 'metadata';
+        if (a.preload !== preload) a.preload = preload;
+        // Watchdog: browsers sometimes leave a media request hanging with no
+        // data at all. After 3 s of nothing, restart it (a few times at most).
+        if (a.readyState === 0 && a.networkState === HTMLMediaElement.NETWORK_LOADING &&
+            performance.now() - a.__since > 3000 && a.__kicks < 3) {
+          a.__kicks++;
+          a.__since = performance.now();
+          a.load();
+          if (a.__want && started) a.play().catch(() => {});
+        }
+        if (!started) return; // loading ahead before the play click is fine; playing isn't
+        a.volume = Math.max(0, Math.min(1, v)) * 0.85;
+        if (a.__want && a.paused) a.play().catch(() => {});
+        else if (!a.__want && !a.paused) a.pause();
+        if (a.__want && v > 0.3 && a.readyState < 3) loadingSongs.add(s);
+      } else if (audios[id]) {
+        release(id);
+      }
+    });
+    setVolumes(sVol, loadingSongs);
+    if (wave) wave.wake();
+    const topLoading = !!top && loadingSongs.has(tracks[top].song);
+    if (top !== currentTop || topLoading !== currentLoading) { currentTop = top; currentLoading = topLoading; nowPlaying(); }
   }
 
-  function setVolumes(bySong) {
+  function setVolumes(bySong, loading = new Set()) {
     ol.querySelectorAll('.playlist-item').forEach(li => {
       const v = bySong[li.dataset.song] || 0;
       li.style.setProperty('--vol', v.toFixed(3));
       li.classList.toggle('playing', v > 0.03);
+      li.classList.toggle('loading', loading.has(li.dataset.song));
     });
   }
 
   function nowPlaying() {
-    const id = (tPlaying || tPaused) ? tSong : (currentTop && tracks[currentTop]?.song);
+    const id = mode === 'auto' ? songs[autoIndex]?.id : (currentTop && tracks[currentTop]?.song);
     const s = id && songById(id);
     if (!s) { $('now-playing').textContent = ''; return; }
     const label = `${s.title || 'untitled'}${s.artist ? ' — ' + s.artist : ''}`;
-    $('now-playing').textContent = `now playing · ${label}    ·    ${label}    ·    ${label}    `;
-    if (!tPlaying) scrollPlaylistTo(ol.querySelector(`[data-song="${CSS.escape(id)}"]`));
+    const what = mode === 'auto' ? (autoPlaying ? 'now playing' : 'stopped') : currentLoading ? 'loading' : 'now playing';
+    $('now-playing').textContent = `${what} · ${label}    ·    ${label}    ·    ${label}    `;
+    scrollPlaylistTo(ol.querySelector(`[data-song="${CSS.escape(id)}"]`));
   }
 
   function scrollPlaylistTo(li) {
@@ -369,111 +607,231 @@ function readerMain() {
     });
   }
 
-  /* ---------------- transport (play the playlist in order) ---------------- */
+  /* ---------------- auto mode (play the playlist in order) ---------------- */
   function select(i) {
-    tIndex = i;
-    tSong = songs[i]?.id || null;
     ol.querySelectorAll('.playlist-item').forEach((li, j) => li.classList.toggle('selected', j === i));
   }
-  const trackForSong = id => Object.keys(tracks).find(t => tracks[t].song === id);
 
-  function onEnd(a, gen) {
-    a.addEventListener('ended', () => { if (gen === tGen) next(); }, { once: true });
+  // The song's passage track (a song can also have keyword-only tracks)
+  function passageTrack(songId) {
+    const ids = Object.keys(tracks).filter(t => tracks[t].song === songId);
+    return ids.find(t => text.querySelector(`[data-track="${CSS.escape(t)}"]`)) || null;
   }
 
-  function playTransport() {
-    if (tIndex < 0 || !tSong) return;
-    const gen = ++tGen;
-    Object.values(audios).forEach(a => { a.pause(); a.loop = false; a.volume = 0; });
-    if (tAdhoc) { tAdhoc.pause(); tAdhoc = null; }
-    const trackId = trackForSong(tSong);
-    let a = trackId && audioFor(trackId);
-    if (!a) {
-      const url = songUrl(tSong);
-      if (!url) { next(); return; }
-      a = tAdhoc = pool.pop() || new Audio();
-      a.src = url;
-    }
-    a.loop = false;
-    a.currentTime = 0;
-    a.volume = 0.85;
-    a.play().catch(() => {});
-    onEnd(a, gen);
-    tEl = a; tPlaying = true; tPaused = false;
-    ui();
-    if (trackId) {
-      const span = text.querySelector(`[data-track="${CSS.escape(trackId)}"]`);
-      if (span) {
-        const r = span.getBoundingClientRect();
-        suppressScrollStop = true;
-        window.scrollTo({ top: window.scrollY + r.top + r.height / 2 - window.innerHeight / 2, behavior: 'smooth' });
-        setTimeout(() => { suppressScrollStop = false; }, 700);
+  // The playlist index of the song the reader is on right now
+  function currentIndex() {
+    if (mode === 'auto' && autoIndex >= 0) return autoIndex;
+    const i = songs.findIndex(s => s.id === (currentTop && tracks[currentTop]?.song));
+    return i >= 0 ? i : 0;
+  }
+
+  function ensureStarted() { if (!started) play.click(); }
+
+  // Let go of the auto element: track elements go back to the scroll engine,
+  // a one-off element (song with no passage) back to the spare pool
+  function dropAutoEl() {
+    ++autoGen;
+    if (autoEl) {
+      autoEl.pause();
+      autoEl.loop = true;
+      if (!Object.values(audios).includes(autoEl)) {
+        autoEl.removeAttribute('src');
+        autoEl.load();
+        pool.push(autoEl);
       }
     }
+    autoEl = null;
+    autoPlaying = false;
   }
 
-  function pause() {
-    ++tGen;
-    if (tEl) tEl.pause();
-    tPlaying = false; tPaused = true;
+  // ■ (or space while music plays): silence, wait for ▶ or a scroll
+  function stopToAuto() {
+    const i = currentIndex();
+    dropAutoEl();
+    mode = 'auto';
+    autoIndex = i;
+    lastSetY = window.scrollY; // from here, a scroll of more than a few px is the reader's
+    Object.values(audios).forEach(a => { a.__want = false; a.pause(); });
+    select(i);
     ui();
   }
 
-  function resume() {
-    const gen = ++tGen;
-    tEl.loop = false; tEl.volume = 0.85;
-    tEl.play().catch(() => {});
-    onEnd(tEl, gen);
-    tPlaying = true; tPaused = false;
+  function toManual() {
+    if (mode === 'manual') return;
+    dropAutoEl();
+    mode = 'manual';
+    autoIndex = -1;
+    select(-1);
     ui();
-  }
-
-  function stop() {
-    ++tGen;
-    Object.values(audios).forEach(a => { a.pause(); a.currentTime = 0; a.loop = true; a.volume = 0; });
-    if (tAdhoc) { tAdhoc.pause(); tAdhoc = null; }
-    tPlaying = false; tPaused = false; tEl = null;
-    ui();
-    setVolumes({});
     scheduleScroll();
   }
 
-  function next() {
-    if (tIndex >= songs.length - 1) { stop(); return; }
-    select(tIndex + 1);
-    playTransport();
+  function playAuto(i) {
+    ensureStarted();
+    while (i < songs.length && !songUrl(songs[i].id)) i++; // skip songs that can't play
+    if (i >= songs.length) { stopToAuto(); return; }
+    dropAutoEl();
+    mode = 'auto';
+    autoIndex = i;
+    const song = songs[i].id;
+    const a = audioFor(song);
+    if (!a) { playAuto(i + 1); return; }
+    // only this song (and the next, see autoTick) keeps a connection
+    Object.keys(audios).forEach(id => { if (audios[id] !== a) release(id); });
+    a.loop = false;
+    a.preload = 'auto';
+    a.volume = 0.85;
+    a.currentTime = 0;
+    autoEl = a;
+    resumeAuto();
+    select(i);
   }
 
+  function pauseAuto() {
+    ++autoGen;
+    if (autoEl) autoEl.pause();
+    autoPlaying = false;
+    ui();
+  }
+
+  function resumeAuto() {
+    const gen = ++autoGen;
+    const a = autoEl;
+    a.play().catch(() => {});
+    a.addEventListener('ended', () => { if (gen === autoGen) playAuto(autoIndex + 1); }, { once: true });
+    autoPlaying = true;
+    ui();
+    if (wave) wave.wake();
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(autoScroll);
+  }
+
+  // Keep the page moving through the playing song's passage: the point that is
+  // as far down the passage as the song is through itself sits mid-screen.
+  let scrollRaf = 0;
+  function autoScroll() {
+    scrollRaf = 0;
+    if (mode !== 'auto' || !autoPlaying || !autoEl) return;
+    const trackId = passageTrack(songs[autoIndex]?.id);
+    const r = trackId && passageRects()[trackId];
+    if (r) {
+      const vh = window.innerHeight;
+      const progress = autoEl.duration ? Math.min(1, autoEl.currentTime / autoEl.duration) : 0;
+      const max = document.documentElement.scrollHeight - vh;
+      const goal = Math.max(0, Math.min(max, window.scrollY + r.top + progress * (r.bottom - r.top) - vh / 2));
+      const gap = goal - window.scrollY;
+      if (Math.abs(gap) > 0.5) {
+        window.scrollTo({ top: window.scrollY + (Math.abs(gap) < 2 ? gap : gap * 0.08), behavior: 'instant' });
+        lastSetY = window.scrollY;
+      }
+    }
+    scrollRaf = requestAnimationFrame(autoScroll);
+  }
+
+  // Twice a second in auto mode: keep a playing song going, and load the next one
+  // near the end so it starts without a gap
+  function autoTick() {
+    setVolumes(autoPlaying && songs[autoIndex] ? { [songs[autoIndex].id]: 1 } : {});
+    if (!autoPlaying || !autoEl) return;
+    if (autoEl.paused && !autoEl.ended) autoEl.play().catch(() => {});
+    const next = songs[autoIndex + 1];
+    if (next && autoEl.duration && autoEl.duration - autoEl.currentTime < 20 && !audios[next.id]) {
+      const n = audioFor(next.id);
+      if (n) n.preload = 'auto';
+    }
+  }
+
+  function next() { playAuto(Math.min(currentIndex() + (mode === 'auto' ? 1 : 0), songs.length - 1)); }
   function prev() {
-    if (tEl && tEl.currentTime > 3) { tEl.currentTime = 0; return; }
-    if (tIndex <= 0) return;
-    select(tIndex - 1);
-    playTransport();
+    if (mode === 'auto' && autoEl && autoEl.currentTime > 3) { autoEl.currentTime = 0; return; }
+    playAuto(Math.max(0, currentIndex() - (mode === 'auto' ? 1 : 0)));
+  }
+
+  // ▶/⏸ and space: music on → stop/pause; music off → play
+  function playPause() {
+    ensureStarted();
+    if (mode === 'manual') stopToAuto();
+    else if (autoPlaying) pauseAuto();
+    else if (autoEl) resumeAuto();
+    else playAuto(currentIndex());
+  }
+
+  function stopButton() {
+    ensureStarted();
+    stopToAuto();
   }
 
   function ui() {
-    $('btn-playpause').textContent = tPlaying ? '⏸' : '▶';
-    if (tPlaying || tPaused) setVolumes(tSong ? { [tSong]: 1 } : {});
+    const musicOn = mode === 'manual' || autoPlaying;
+    $('btn-playpause').textContent = musicOn ? '⏸' : '▶';
+    $('btn-playpause').title = musicOn ? 'stop (space)' : 'play the playlist from here (space)';
+    if (mode === 'auto') setVolumes(autoPlaying && songs[autoIndex] ? { [songs[autoIndex].id]: 1 } : {});
     nowPlaying();
   }
 
-  $('btn-playpause').addEventListener('click', () => {
-    if (tPlaying) pause();
-    else if (tPaused && tEl) resume();
-    else { if (tIndex < 0 && songs.length) select(0); playTransport(); }
-  });
-  $('btn-stop').addEventListener('click', stop);
+  $('btn-playpause').addEventListener('click', playPause);
+  $('btn-stop').addEventListener('click', stopButton);
   $('btn-next').addEventListener('click', next);
   $('btn-prev').addEventListener('click', prev);
   document.addEventListener('keydown', e => {
-    if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (!$('gate').classList.contains('hidden')) return;
+    if (e.key === ' ') { e.preventDefault(); playPause(); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); next(); }
+    else if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) toManual();
   });
+  // The reader taking the scroll back: wheel/touch right away, scrollbar drags
+  // via the scroll position not being the one we set
+  window.addEventListener('wheel', () => { if (mode === 'auto') toManual(); }, { passive: true });
+  window.addEventListener('touchmove', () => { if (mode === 'auto') toManual(); }, { passive: true });
+
+  /* ---------------- waveform trails ---------------- */
+  const peaks = {};
+  const sidebar = $('sidebar');
+  const wave = typeof mixtapeWaveform === 'function' && $('wave') && mixtapeWaveform({
+    canvas: $('wave'),
+    getVoices() {
+      const out = [];
+      const add = (song, a) => { if (a && !a.paused && song) out.push({ song, time: a.currentTime, vol: a.volume / 0.85 }); };
+      Object.entries(audios).forEach(([song, a]) => add(song, a));
+      return out;
+    },
+    rowFor(song) {
+      const li = ol.querySelector(`[data-song="${CSS.escape(song)}"]`);
+      if (!li) return null;
+      const r = li.getBoundingClientRect();
+      // phones: the playlist is hidden, so the trails start at the screen's edge
+      const x = window.matchMedia('(max-width: 820px)').matches ? 0 : sidebar.getBoundingClientRect().right;
+      return { x, y: r.top + r.height / 2 };
+    },
+    clip() { const r = sidebar.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; },
+    colorFor(song) { return Object.values(tracks).find(t => t.song === song)?.color || '#888'; },
+    peaksFor(song) {
+      if (song in peaks) return peaks[song];
+      const s = songById(song);
+      peaks[song] = null;
+      if (s && s.peaks) {
+        const bin = atob(s.peaks);
+        const env = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) env[i] = bin.charCodeAt(i);
+        peaks[song] = { data: env, rate: data.peakRate || 40 };
+      }
+      return peaks[song];
+    },
+  });
+  // For the editor's preview, which analyses waveforms after the page is open
+  window.mixtapeReader = {
+    addPeaks(songId, bytes) { peaks[songId] = { data: bytes, rate: data.peakRate || 40 }; },
+  };
+
+  // the audio update (scroll, ticker, transport) wakes the trails; this covers the rest
+  if (wave) setInterval(() => wave.wake(), 1000);
 
   window.addEventListener('scroll', () => {
-    if ((tPlaying || tPaused) && !suppressScrollStop) stop();
+    if (mode === 'auto' && (lastSetY === null || Math.abs(window.scrollY - lastSetY) > 3)) toManual();
     scheduleScroll();
   }, { passive: true });
+  ui();
   window.addEventListener('resize', scheduleScroll);
   $('sidebar').addEventListener('scroll', scheduleScroll, { passive: true });
   scheduleScroll();

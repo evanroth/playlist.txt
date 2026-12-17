@@ -4,7 +4,6 @@
 
 :root { --bar-h: 40px; --alert: #a5524f; }
 body { --top: var(--bar-h); }
-body[data-mode="view"] { --top: calc(var(--bar-h) + 30px); }
 
 /* ==========================================================================
    Project bar
@@ -72,11 +71,9 @@ body[data-mode="view"] { --top: calc(var(--bar-h) + 30px); }
 #btn-save { color: var(--ink); }
 
 /* ==========================================================================
-   Layout offsets (bar on top; marquee under it only in preview)
+   Layout offsets (project bar on top)
    ========================================================================== */
 
-#marquee { top: var(--bar-h); }
-body[data-mode="edit"] #marquee { display: none; }
 main#layout { padding-top: var(--top); }
 aside#sidebar, #settings-panel { top: var(--top); }
 
@@ -295,7 +292,6 @@ body[data-mode="edit"] [data-keyword]:not([data-keyword=""]).keyword {
 }
 
 .playlist-item:hover,
-#transport button:hover,
 #editor-toolbar button:hover,
 .bar-actions button:hover { background: var(--hover); }
 body[data-mode="edit"] [data-keyword=""].keyword { background: var(--hover); }
@@ -383,3 +379,31 @@ body.dragging-edge, body.dragging-edge * { cursor: ew-resize !important; user-se
 .export-desc { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--ink-soft); }
 .export-size { color: var(--ink-faint); white-space: nowrap; }
 #btn-export { color: var(--ink); }
+
+/* The first line of text lines up with the top of the PLAYLIST heading,
+   as in exported pages (reader.js) */
+#text-pane { padding-top: 40px; }
+#text { padding-top: 0; }
+#source-editor { padding-top: 0; }
+#text > :first-child,
+#text > :first-child > img:first-child { margin-top: 0; }
+
+/* ==========================================================================
+   Preview: the exported reader page in a frame under the project bar
+   ========================================================================== */
+
+#preview { display: none; }
+body[data-mode="view"] { overflow: hidden; }
+body[data-mode="view"] main#layout,
+body[data-mode="view"] #overlay-svg { display: none; }
+body[data-mode="view"] #preview {
+  display: block;
+  position: fixed;
+  top: var(--bar-h);
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--bar-h));
+  border: 0;
+  z-index: 10;
+  background: var(--bg);
+}
