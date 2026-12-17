@@ -171,9 +171,21 @@ const Exporter = (() => {
   // The page, as an array of parts (audio is huge — never one giant string)
   function page(p, { textHtml, data, font, audioParts = [] }) {
     const title = esc(p.meta.title || 'playlist');
+    // what search engines and link previews show: the page title (falls back
+    // to the title) and the description, which isn't shown on the page
+    const pageTitle = (p.meta.seoTitle || '').trim() || p.meta.title || 'playlist';
+    const desc = (p.meta.description || '').trim();
+    const ld = { '@context': 'https://schema.org', '@type': 'Article', headline: pageTitle };
+    if (desc) ld.description = desc;
+    if (p.meta.author) ld.author = { '@type': 'Person', name: p.meta.author };
     return [
       `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width, initial-scale=1.0">\n`,
-      `<title>${title}</title>\n`,
+      `<title>${esc(pageTitle)}</title>\n`,
+      desc ? `<meta name="description" content="${esc(desc)}">\n` : '',
+      `<meta property="og:type" content="article">\n<meta property="og:title" content="${esc(pageTitle)}">\n`,
+      desc ? `<meta property="og:description" content="${esc(desc)}">\n` : '',
+      `<meta name="twitter:card" content="summary">\n`,
+      `<script type="application/ld+json">${scriptJson(ld)}</script>\n`,
       font.link ? `<link rel="stylesheet" href="${esc(font.link)}">\n` : '',
       font.css ? `<style>\n${font.css}\n</style>\n` : '',
       `<style>${READER_CSS}</style>\n</head>\n<body>\n`,

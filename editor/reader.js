@@ -691,7 +691,7 @@ function readerMain() {
   // After IDLE_MS with no scrolling, touching or keys, the page carries on by
   // itself: the song that's playing keeps going from where it is (anything
   // else fades out), the page follows it, then the playlist plays in order.
-  const IDLE_MS = 15000;
+  const IDLE_MS = 30000;
   let lastInput = performance.now();
   const touched = () => { lastInput = performance.now(); };
   ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(ev => window.addEventListener(ev, touched, { passive: true, capture: true }));

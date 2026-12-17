@@ -163,6 +163,8 @@ body[data-mode="edit"] .song-artist { cursor: text; }
   outline: none;
 }
 .setting-text:focus { border-color: var(--ink-soft); }
+.setting-textarea { resize: vertical; min-height: 4.5em; line-height: 1.4; font-family: inherit; }
+#settings-panel .setting-group:has(.setting-text) .setting-desc { margin-top: 6px; }
 #settings-panel .setting-group:has(.setting-text) { margin-bottom: 20px; }
 #settings-panel .setting-group:has(.setting-text) .setting-label { margin-bottom: 8px; }
 
@@ -252,6 +254,7 @@ body[data-mode="edit"] .song-artist { cursor: text; }
 }
 #editor-toolbar .fmt-bold { font-weight: 700; }
 #editor-toolbar .fmt-italic { font-style: italic; }
+#editor-toolbar .fmt-underline { text-decoration: underline; text-underline-offset: 2px; }
 #editor-toolbar .fmt.active { background: var(--ink); color: var(--paper); }
 
 /* The mixtape's chosen font (set as --text-font on #text) */

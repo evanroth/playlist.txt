@@ -55,6 +55,12 @@ function getTurndown() {
     },
   });
 
+  // Markdown has no underline: keep <u> as HTML (marked passes it through)
+  _td.addRule('underline', {
+    filter: ['u'],
+    replacement: content => (content.trim() ? `<u>${content}</u>` : content),
+  });
+
   // Preserve <img> with class/style as raw HTML
   _td.addRule('imgKeep', {
     filter: (node) =>
@@ -905,6 +911,8 @@ const SLIDERS = [
 function syncSettingsInputs() {
   document.getElementById('meta-title').value = meta().title;
   document.getElementById('meta-author').value = meta().author;
+  document.getElementById('meta-seoTitle').value = meta().seoTitle || '';
+  document.getElementById('meta-description').value = meta().description || '';
   document.getElementById('font-family').value = Fonts.byKey(meta().fontFamily).key;
   document.getElementById('color-bg').value = meta().bgColor;
   document.getElementById('color-text').value = meta().textColor;
@@ -915,7 +923,7 @@ function syncSettingsInputs() {
 }
 
 function setupSettingsPanel() {
-  ['title', 'author'].forEach(key => {
+  ['title', 'author', 'seoTitle', 'description'].forEach(key => {
     const input = document.getElementById('meta-' + key);
     input.addEventListener('input', () => {
       meta()[key] = input.value;
@@ -1420,10 +1428,14 @@ function mergePassages(root) {
   });
 }
 
-// Bold / italic toggle on the selection (⌘B / ⌘I also work natively).
-// <b>/<i> become **…** / _…_ in the markdown.
+// Bold / italic / underline toggle on the selection (⌘B / ⌘I / ⌘U also work
+// natively). <b>/<i> become **…** / _…_ in the markdown; <u> stays <u>…</u>.
 function setupFormatButtons() {
-  const buttons = { bold: document.getElementById('btn-bold'), italic: document.getElementById('btn-italic') };
+  const buttons = {
+    bold: document.getElementById('btn-bold'),
+    italic: document.getElementById('btn-italic'),
+    underline: document.getElementById('btn-underline'),
+  };
   const text = document.getElementById('text');
   const selectionInText = () => {
     const sel = window.getSelection();
@@ -1534,7 +1546,7 @@ function toggleSourceMode(on) {
   state.sourceMode = on;
   document.body.dataset.sourceMode = String(on);
   // Track-binding buttons operate on the rendered DOM
-  ['btn-bold', 'btn-italic', 'btn-keyword', 'btn-unlink', 'btn-image'].forEach(id =>
+  ['btn-bold', 'btn-italic', 'btn-underline', 'btn-keyword', 'btn-unlink', 'btn-image'].forEach(id =>
     document.getElementById(id).classList.toggle('hidden', on));
   if (!on) {
     renderText();

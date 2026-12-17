@@ -46,6 +46,8 @@ const Project = (() => {
       version: FORMAT_VERSION,
       title: m.title || '',
       author: m.author || '',
+      seoTitle: typeof m.seoTitle === 'string' ? m.seoTitle : '',
+      description: typeof m.description === 'string' ? m.description : '',
       fadeBuffer: num(m.fadeBuffer, def.fadeBuffer),
       fontBody: num(m.fontBody, def.fontBody),
       lineHeight: num(m.lineHeight, def.lineHeight),
