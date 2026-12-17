@@ -62,3 +62,7 @@ music in it.
 | `editor/reader.js` | the reader page; its source is embedded into each export |
 | `editor/fonts.js` | font choices |
 | `editor/style.css`, `editor.css` | styles |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
