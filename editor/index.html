@@ -4,8 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>playlist.txt editor</title>
-  <link rel="stylesheet" href="style.css?v=20261217d">
-  <link rel="stylesheet" href="editor.css?v=20261217d">
+  <link rel="icon" type="image/png" href="favicon.png?v=20261217g">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=20261217g">
+  <link rel="stylesheet" href="style.css?v=20261217g">
+  <link rel="stylesheet" href="editor.css?v=20261217g">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/turndown/7.1.2/turndown.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -26,7 +28,7 @@
   </div>
 
   <header id="projectbar">
-    <span class="brand">playlist.txt</span>
+    <span class="brand"><img class="brand-logo" src="logo.png?v=20261217g" alt="" width="16" height="22"><span class="brand-name">playlist.txt</span></span>
     <span id="project-title"></span>
     <span id="save-status"></span>
     <nav class="bar-actions">
@@ -52,6 +54,8 @@
           </button>
         </div>
       </div>
+      <span class="toolbar-sep"></span>
+      <a class="bar-link" href="https://github.com/evanroth/playlist.txt" target="_blank" rel="noopener" title="the source code on GitHub">source ↗</a>
     </nav>
   </header>
 
@@ -100,7 +104,7 @@
       <div class="color-row">
         <label class="color-field"><input type="color" id="color-bg"><span>background</span></label>
         <label class="color-field"><input type="color" id="color-text"><span>text</span></label>
-        <button id="btn-reset-colors" class="link-button" title="back to the default cream and ink">reset</button>
+        <button id="btn-reset-colors" class="link-button" title="back to the default white and ink">reset</button>
       </div>
       <p id="contrast-warning" class="setting-desc setting-warn" hidden>low contrast: the text may be hard to read.</p>
     </div>
@@ -174,10 +178,10 @@
   <input type="file" id="input-songs" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac" multiple hidden>
   <input type="file" id="input-image" accept="image/*" hidden>
 
-  <script src="fonts.js?v=20261217d"></script>
-  <script src="project.js?v=20261217d"></script>
-  <script src="reader.js?v=20261217d"></script>
-  <script src="export.js?v=20261217d"></script>
-  <script src="app.js?v=20261217d"></script>
+  <script src="fonts.js?v=20261217g"></script>
+  <script src="project.js?v=20261217g"></script>
+  <script src="reader.js?v=20261217g"></script>
+  <script src="export.js?v=20261217g"></script>
+  <script src="app.js?v=20261217g"></script>
 </body>
 </html>

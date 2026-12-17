@@ -858,7 +858,7 @@ function closePreview() {
    Settings panel
    ========================================================================== */
 
-const DEFAULT_COLORS = { bgColor: '#f4efe6', textColor: '#2b2418' };
+const DEFAULT_COLORS = { bgColor: '#ffffff', textColor: '#2b2418' };
 
 // Background + text color drive the whole page; editor.css derives the softer
 // UI shades (labels, rules, fields) from these two
@@ -1201,7 +1201,7 @@ function nextTrackId() {
 }
 
 // Same lightness, hues spread around the wheel (OKLCH L .72 C .12) and ordered
-// so consecutive songs get distant hues — all of them show up on the cream paper
+// so consecutive songs get distant hues — all of them show up on the page
 const COLOR_PALETTE = [
   '#e6857e', '#17bac8', '#a2ad4f', '#aa95e8', '#d49648', '#67aaed',
   '#57bc8a', '#d686bc', '#e28b63', '#39b4dd', '#83b567', '#c68bd3',

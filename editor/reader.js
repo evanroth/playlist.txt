@@ -16,7 +16,7 @@
 
 const READER_CSS = `
 :root {
-  --bg: #f4efe6;
+  --bg: #ffffff;
   --ink: #2b2418;
   --ink-soft:  color-mix(in srgb, var(--ink) 62%, var(--bg));
   --ink-faint: color-mix(in srgb, var(--ink) 42%, var(--bg));
