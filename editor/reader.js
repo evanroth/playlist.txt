@@ -687,6 +687,61 @@ function readerMain() {
     select(i);
   }
 
+  /* ---------------- idle → player mode ---------------- */
+  // After IDLE_MS with no scrolling, touching or keys, the page carries on by
+  // itself: the song that's playing keeps going from where it is (anything
+  // else fades out), the page follows it, then the playlist plays in order.
+  const IDLE_MS = 15000;
+  let lastInput = performance.now();
+  const touched = () => { lastInput = performance.now(); };
+  ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(ev => window.addEventListener(ev, touched, { passive: true, capture: true }));
+  window.addEventListener('scroll', () => { if (mode === 'manual') touched(); }, { passive: true });
+
+  // (stops as soon as the reader takes over again)
+  function fadeTo(a, to, ms, done) {
+    const from = a.volume, t0 = performance.now();
+    const step = () => {
+      if (mode !== 'auto') return;
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      a.volume = Math.max(0, Math.min(1, from + (to - from) * k));
+      if (k < 1) requestAnimationFrame(step); else if (done) done();
+    };
+    requestAnimationFrame(step);
+  }
+
+  function idleToAuto() {
+    // the song to carry on with: the loudest one, else the next passage down the page
+    let i = songs.findIndex(s => s.id === (currentTop && tracks[currentTop]?.song));
+    if (i < 0) {
+      const mid = window.innerHeight / 2;
+      const below = Object.entries(passageRects()).filter(([, r]) => r.bottom > mid).sort((x, y) => x[1].top - y[1].top)[0];
+      i = below ? songs.findIndex(s => s.id === tracks[below[0]].song) : -1;
+    }
+    if (i < 0) return;
+    const a = audios[songs[i].id];
+    if (!a || a.paused || a.readyState < 2) { playAuto(i); return; } // nothing sounding: start it fresh
+    dropAutoEl();
+    mode = 'auto';
+    autoIndex = i;
+    lastSetY = window.scrollY;
+    Object.entries(audios).forEach(([id, o]) => {
+      if (o === a) return;
+      o.__want = false;
+      if (o.paused) { release(id); return; }
+      fadeTo(o, 0, 1500, () => { if (o !== autoEl && audios[id] === o) release(id); });
+    });
+    a.loop = false;
+    a.preload = 'auto';
+    autoEl = a;
+    resumeAuto();
+    fadeTo(a, 0.85, 1500);
+    select(i);
+  }
+
+  setInterval(() => {
+    if (started && mode === 'manual' && performance.now() - lastInput > IDLE_MS) idleToAuto();
+  }, 1000);
+
   function pauseAuto() {
     ++autoGen;
     if (autoEl) autoEl.pause();
